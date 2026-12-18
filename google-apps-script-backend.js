@@ -3,6 +3,9 @@ const SPREADSHEET_ID = "17aOihQiPmaOPyHZBGPVpqK8BtcmVO8GNkwQMNIBsxV4";
 
 function doPost(e) {
   const payload = JSON.parse((e.postData && e.postData.contents) || "{}");
+  if (!isEncryptedPackage_(payload.reviewPackage)) {
+    return output_({ ok: false, message: "只接受加密後的審查資料。" });
+  }
   const sheet = getReviewSheet_();
   const id = Utilities.getUuid();
   const createdAt = payload.createdAt || new Date().toISOString();
@@ -42,8 +45,17 @@ function doGet(e) {
     } catch (error) {
       return null;
     }
-  }).filter(Boolean).reverse();
+  }).filter(item => item && isEncryptedPackage_(item.reviewPackage)).reverse();
   return output_({ ok: true, items }, callback);
+}
+
+// 只保存、只回傳加密格式（version 3）的資料；舊版明文紀錄一律不對外提供。
+function isEncryptedPackage_(reviewPackage) {
+  return Boolean(reviewPackage &&
+    reviewPackage.version === 3 &&
+    reviewPackage.access === "encrypted" &&
+    typeof reviewPackage.ciphertext === "string" &&
+    !reviewPackage.payload);
 }
 
 function getReviewSheet_() {
