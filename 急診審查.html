@@ -879,14 +879,12 @@
     const rules = {
       "777": {
         title: "777 手術",
-        source: "附件 急診刀分級參考 一；送單 30 分鐘內送達開刀房",
-        windowStartMinutes: 23 * 60 + 30,
+        source: "附件 急診刀分級參考 一",
         criteria: LIFE_THREATENING
       },
       "插刀": {
         title: "插刀手術",
-        source: "附件 急診刀分級參考 二；6.4.6.2；送單 2 小時內進入開刀房",
-        windowStartMinutes: 22 * 60,
+        source: "附件 急診刀分級參考 二；6.4.6.2",
         criteria: [
           ...LIFE_THREATENING,
           {
@@ -902,18 +900,12 @@
       },
       "緊急刀": {
         title: "緊急刀手術",
-        source: "附件 急診刀分級參考 三；6.4.6.2；四小時內進行手術",
-        windowStartMinutes: 20 * 60,
+        source: "附件 急診刀分級參考 三；6.4.6.2",
         criteria: [
           ...LIFE_THREATENING,
           {
-            item: "Garden type I and II femoral neck fracture",
-            strong: /garden\s*(type\s*)?(i|ii|1|2)(?![iv\d])/,
-            requires: /femoral neck|股骨頸|garden/
-          },
-          {
-            item: "Garden type I to IV femoral neck fracture in young patient(<60 y/o)（需確認年齡）",
-            possible: /femoral neck|股骨頸|garden|basocervical|subcapital/
+            item: "Garden type I to IV femoral neck fracture",
+            strong: /femoral neck|股骨頸|garden|basocervical|subcapital/
           },
           {
             item: "Multiple fracture",
@@ -958,7 +950,6 @@
       "病急": {
         title: "急刀手術",
         source: "附件 急診刀分級參考 四；6.4.5.2 病房急刀等級同急診急刀",
-        windowStartMinutes: 23 * 60,
         defaultItem: "生命徵象穩定但仍需急診手術者",
         criteria: [
           { item: "移除 IABP", strong: /\biabp\b|intra-aortic balloon/ },
@@ -1241,9 +1232,9 @@
       if (diff < 0) {
         return { level: "bad", message: `預定手術日早於送單日：${record.operationDate} / ${record.submitDate}` };
       }
-      const rule = rules[categoryKey];
+      // 6.4.5.3：23:00 以後之急診送單可在 6 小時內指定手術時間，隔日手術視為合理。
       const submitMinutes = clockToMinutes(record.submitTime);
-      if (diff === 1 && rule && submitMinutes !== null && submitMinutes >= rule.windowStartMinutes) {
+      if (diff === 1 && submitMinutes !== null && submitMinutes >= 23 * 60) {
         return null;
       }
       if (diff === 1 && categoryKey === "病急") {
