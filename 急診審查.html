@@ -230,6 +230,12 @@
       letter-spacing: 0;
     }
 
+    .rule-source {
+      margin: 0 0 6px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
     .rule-block ul {
       margin: 0;
       padding-left: 18px;
@@ -692,6 +698,7 @@
       td[data-col="surgery"]::before { content: "手術名稱"; }
       td[data-col="operationDate"]::before { content: "預定手術日"; }
       td[data-col="submitDate"]::before { content: "送單日"; }
+      td[data-col="submitTime"]::before { content: "送單時"; }
       td[data-col="needForm"]::before { content: "是否需要填寫"; }
       td[data-col="doctorDone"]::before { content: "醫師是否完成"; }
       td[data-col="orDone"]::before { content: "刀房是否完成"; }
@@ -819,6 +826,7 @@
             <th data-col="surgery">手術名稱</th>
             <th data-col="operationDate">預定手術日</th>
             <th data-col="submitDate">送單日</th>
+            <th data-col="submitTime">送單時</th>
             <th data-col="needForm">是否需要填寫</th>
             <th data-col="doctorDone">醫師是否完成</th>
             <th data-col="orDone">刀房是否完成</th>
@@ -834,91 +842,131 @@
     const REQUIRED_YES_FIELDS = ["是否需要填寫", "醫師是否完成", "刀房是否完成", "麻醉審核結果"];
     const REQUIRED_HEADERS = ["審核表類別", "病歷號", "病人姓名", "主刀醫師姓名", "診斷名稱", "手術名稱", "預定手術日", "送單日"];
     const REVIEW_BACKEND_URL = "https://script.google.com/macros/s/AKfycbwfXu-HTANtMIYm8fvJtSO296wG58u4XLdJ2CgzwXbocDLU-bDJyhaZ3QaXoiauXws6Dg/exec";
+    // 依《手術房間使用及排程管理程序書》04 版（2025-06-09）附件「奇美醫院急診刀分級參考」與 6.4.5、6.4.6.2。
+    // strong：診斷文字明確對應規範條目；possible：可能符合，需人工確認（狀態列為待確認）。
+    const FRACTURE_RE = /fractur|fracutre|\bfx|\bfr\b|骨折/g;
+    const FRACTURE_TEST = /fractur|fracutre|\bfx|\bfr\b|骨折/;
+    const LIFE_THREATENING = [
+      {
+        item: "急救中的病人",
+        strong: /\b(cpcr|cpr|arrest|resuscitation|ecmo)\b|急救/
+      },
+      {
+        item: "大出血呈現休克現象危及生命",
+        strong: /shock|休克|大出血|massive (bleeding|hemorrhage|hemothorax|transfusion)/,
+        possible: /bleeding|hemorrhag|hemothorax|hemoperitoneum|出血|aortic dissection|dissection|arter\w* (injury|rupture)|\b(aneurysm|avm|davf)\b|\b(sca|pica|aica|mca|aca|pca|acom|pcom|ica|va|ba) rupture|(aneurysm|avm|aaa|artery|arterial)[^.;]{0,30}ruptur|ruptur[^.;]{0,30}(aneurysm|avm|aaa|ectopic|spleen|liver)|ectopic pregnancy|(spleen|splenic|liver|hepatic|kidney|renal)[^.;]{0,15}(laceration|injury|rupture)/
+      },
+      {
+        item: "呼吸道阻塞或破裂且呈現呼吸困難",
+        strong: /airway[^.;]{0,30}(obstruct|ruptur|compromis)|(trachea|tracheal|bronch\w*)[^.;]{0,20}(obstruct|ruptur|tear|injury)|呼吸道/,
+        possible: /dyspnea|respiratory distress|stridor|airway/
+      },
+      {
+        item: "冠狀動脈血管疾病需立即開心手術",
+        strong: /coronary|冠狀動脈|\b(cabg|stemi|nstemi|cad|tvd|acs)\b|left main/
+      },
+      {
+        item: "危及孕婦或胎兒生命需立即剖腹產",
+        strong: /fetal distress|胎兒窘迫|abruption|abruptio|cord prolapse|uterine rupture/,
+        possible: /pre-?eclampsia|eclampsia|in labor|breech|prolong\w* labor|cesarean|\bc\/s\b|剖腹產|胎兒|孕婦/
+      },
+      {
+        item: "顱內血塊且造成病情急遽惡化",
+        strong: /\b(sdh|asdh|edh|ich|ivh|sah|ssah)\b|intracranial (hemorrhage|hematoma)|顱內/,
+        possible: /\bcsdh\b|hydrocephalus|\bhcp\b|\biicp\b|midline shift|hematoma|血塊/
+      }
+    ];
     const rules = {
       "777": {
         title: "777 手術",
-        source: "頁次 42/43",
-        allowed: [
-          "急救中的病人",
-          "大出血呈現休克現象危及生命",
-          "呼吸道阻塞或破裂且呈現呼吸困難",
-          "冠狀動脈血管疾病需立即開心手術",
-          "危及孕婦或胎兒生命需立即剖腹產",
-          "顱內血塊且造成病情急遽惡化"
-        ],
-        keywords: [
-          ["急救", "CPR", "arrest", "resuscitation"],
-          ["大出血", "出血", "休克", "shock", "bleeding", "hemorrhage", "hemorrhagic", "rupture", "laceration"],
-          ["呼吸道", "airway", "obstruction", "rupture", "dyspnea", "respiratory distress"],
-          ["冠狀動脈", "coronary", "cabg", "open heart", "心臟"],
-          ["胎兒", "孕婦", "fetal distress", "cesarean", "c/s", "剖腹產"],
-          ["顱內", "SDH", "ICH", "IVH", "SAH", "EDH", "hydrocephalus", "brain", "intracranial", "hematoma"]
-        ]
+        source: "附件 急診刀分級參考 一；送單 30 分鐘內送達開刀房",
+        windowStartMinutes: 23 * 60 + 30,
+        criteria: LIFE_THREATENING
       },
       "插刀": {
         title: "插刀手術",
-        source: "頁次 42/43",
-        allowed: [
-          "急救中的病人",
-          "大出血呈現休克現象危及生命",
-          "呼吸道阻塞或破裂且呈現呼吸困難",
-          "冠狀動脈血管疾病需立即開心手術",
-          "危及孕婦或胎兒生命需立即剖腹產",
-          "顱內血塊且造成病情急遽惡化"
-        ],
-        inherits: "777"
+        source: "附件 急診刀分級參考 二；6.4.6.2；送單 2 小時內進入開刀房",
+        windowStartMinutes: 22 * 60,
+        criteria: [
+          ...LIFE_THREATENING,
+          {
+            item: "死體腎臟移植（6.4.6.2）",
+            strong: /(cadaver\w*|deceased|brain[- ]?dead)[^.;]{0,30}(kidney|renal)|(kidney|renal) transplant[^.;]{0,30}(cadaver|deceased)|屍腎/,
+            possible: /(kidney|renal) transplant|腎臟移植/
+          },
+          {
+            item: "眼角膜移植或捐贈（6.4.6.2）",
+            strong: /keratoplasty|cornea\w*[^.;]{0,15}(transplant|graft|donat)|角膜/
+          }
+        ]
       },
       "緊急刀": {
         title: "緊急刀手術",
-        source: "頁次 42/43、43/43",
-        allowed: [
-          "急救中的病人",
-          "大出血呈現休克現象危及生命",
-          "呼吸道阻塞或破裂且呈現呼吸困難",
-          "冠狀動脈血管疾病需立即開心手術",
-          "危及孕婦或胎兒生命需立即剖腹產",
-          "顱內血塊且造成病情急遽惡化",
-          "Garden type I and II femoral neck fracture",
-          "Garden type I to IV femoral neck fracture in young patient(<60 y/o)",
-          "Multiple fracture",
-          "Intra-articular fracture",
-          "DM foot with sepsis",
-          "急性闌尾炎",
-          "各種器官炎症尚未造成敗血或休克現象"
-        ],
-        keywords: [
-          ["急救", "CPR", "arrest", "resuscitation"],
-          ["大出血", "出血", "休克", "shock", "bleeding", "hemorrhage", "hemorrhagic", "rupture", "laceration"],
-          ["呼吸道", "airway", "obstruction", "rupture", "dyspnea", "respiratory distress"],
-          ["冠狀動脈", "coronary", "cabg", "open heart", "心臟"],
-          ["胎兒", "孕婦", "fetal distress", "cesarean", "c/s", "剖腹產"],
-          ["顱內", "SDH", "ICH", "IVH", "SAH", "EDH", "hydrocephalus", "brain", "intracranial", "hematoma"],
-          ["femoral neck", "Garden", "股骨頸"],
-          ["fracture", "fx", "骨折", "multiple fracture", "intra-articular"],
-          ["DM foot", "diabetic foot", "sepsis", "敗血"],
-          ["appendicitis", "闌尾炎"],
-          ["cholecystitis", "膽囊炎", "inflammation", "abscess", "infection", "peritonitis", "炎", "膿瘍"]
+        source: "附件 急診刀分級參考 三；6.4.6.2；四小時內進行手術",
+        windowStartMinutes: 20 * 60,
+        criteria: [
+          ...LIFE_THREATENING,
+          {
+            item: "Garden type I and II femoral neck fracture",
+            strong: /garden\s*(type\s*)?(i|ii|1|2)(?![iv\d])/,
+            requires: /femoral neck|股骨頸|garden/
+          },
+          {
+            item: "Garden type I to IV femoral neck fracture in young patient(<60 y/o)（需確認年齡）",
+            possible: /femoral neck|股骨頸|garden|basocervical|subcapital/
+          },
+          {
+            item: "Multiple fracture",
+            strong: /multiple fractur|多處骨折|bilateral[^.;]{0,30}fractur/,
+            test: text => (text.match(FRACTURE_RE) || []).length >= 2
+          },
+          {
+            item: "Intra-articular fracture",
+            strong: /intra-?\s?articular|關節內/,
+            requires: FRACTURE_TEST,
+            strongSites: /plat[e]?a?u|plateu|patell|olec\w*anon|olecronon|oleranon|radial head|malleol|pilon|plafond|barton|intercondyl|acetabul|calcane|talus|lisfranc|tibial spine|monteggia/
+          },
+          {
+            item: "Intra-articular fracture（需確認是否關節內）",
+            possible: /distal (radius|radial|raidus)|distal humer|condyl|metacarpal head|phalan\w* base|based/,
+            requires: FRACTURE_TEST
+          },
+          {
+            item: "開放性骨折（不在緊急刀條目內，請確認或改列急刀緊急清創）",
+            possible: /open fractur|gustilo/
+          },
+          {
+            item: "DM foot with sepsis",
+            strong: /(dm|diabetic) foot[^.;]{0,40}(sepsis|septic)|(sepsis|septic)[^.;]{0,40}(dm|diabetic) foot/,
+            possible: /(dm|diabetic) foot|gangren|sepsis|septic|敗血/
+          },
+          {
+            item: "急性闌尾炎（Appendectomy 得送緊急刀，6.4.6.2）",
+            strong: /appendicitis|appendectomy|闌尾/
+          },
+          {
+            item: "剖腹產（得送緊急刀，6.4.6.2）",
+            strong: /cesarean|\bc\/s\b|\bpre-?cs\b|剖腹產|in labor|breech|labor/
+          },
+          {
+            item: "各種器官炎症尚未造成敗血或休克現象",
+            strong: /\b(?!osteoarthritis\b)[a-z]+itis\b|炎|abscess|膿瘍|empyema/,
+            possible: /perforat|穿孔|incarcerat|strangulat|ischemic bowel|volvulus/
+          }
         ]
       },
       "病急": {
         title: "急刀手術",
-        source: "頁次 43/43",
-        allowed: [
-          "生命徵象穩定但仍需急診手術者",
-          "移除 IABP",
-          "關閉傷口",
-          "緊急清創手術"
-        ],
-        keywords: [
-          ["急診", "urgent", "emergency", "acute"],
-          ["IABP", "intra-aortic balloon"],
-          ["wound closure", "close wound", "closure", "關閉傷口"],
-          ["debridement", "清創", "wound", "laceration", "abscess", "infection", "fracture", "appendicitis", "cholecystitis"]
+        source: "附件 急診刀分級參考 四；6.4.5.2 病房急刀等級同急診急刀",
+        windowStartMinutes: 23 * 60,
+        defaultItem: "生命徵象穩定但仍需急診手術者",
+        criteria: [
+          { item: "移除 IABP", strong: /\biabp\b|intra-aortic balloon/ },
+          { item: "關閉傷口", strong: /wound closure|close wound|closure|關閉傷口/ },
+          { item: "緊急清創手術", strong: /debridement|清創/ }
         ]
       }
     };
-
-    rules["插刀"].keywords = rules["777"].keywords;
 
     let records = [];
     let reviewState = new Map();
@@ -950,12 +998,16 @@
 
     function renderRules() {
       const grid = document.getElementById("rulesGrid");
-      grid.innerHTML = Object.entries(rules).map(([key, rule]) => `
+      grid.innerHTML = Object.entries(rules).map(([key, rule]) => {
+        const items = [rule.defaultItem, ...rule.criteria.map(criterion => criterion.item)].filter(Boolean);
+        return `
         <section class="rule-block">
           <h2>${escapeHtml(key)}：${escapeHtml(rule.title)}</h2>
-          <ul>${rule.allowed.map(item => `<li>${escapeHtml(item)}</li>`).join("")}</ul>
+          <p class="rule-source">${escapeHtml(rule.source)}</p>
+          <ul>${[...new Set(items)].map(item => `<li>${escapeHtml(item)}</li>`).join("")}</ul>
         </section>
-      `).join("");
+      `;
+      }).join("");
     }
 
     async function handleFile(event) {
@@ -1071,6 +1123,7 @@
         surgery: row["手術名稱"] || "",
         operationDate: normalizeDate(row["預定手術日"]),
         submitDate: normalizeDate(row["送單日"]),
+        submitTime: normalizeClock(row["送單時"] ?? row["送單時間"]),
         needForm: row["是否需要填寫"] || "",
         doctorDone: row["醫師是否完成"] || "",
         orDone: row["刀房是否完成"] || "",
@@ -1102,9 +1155,12 @@
         issues.push(`欄位空白需人工確認：${blankFields.join("、")}`);
       }
 
+      const categoryKey = mapCategory(record.category);
+      const reviewIssues = [];
       if (!isBlank(record.operationDate) && !isBlank(record.submitDate)) {
-        const dateStatus = sameDate(record.operationDate, record.submitDate);
-        if (!dateStatus.same) issues.push(`預定手術日與送單日不同：${record.operationDate} / ${record.submitDate}`);
+        const dateIssue = checkOperationDate(record, categoryKey);
+        if (dateIssue?.level === "bad") issues.push(dateIssue.message);
+        if (dateIssue?.level === "check") reviewIssues.push(dateIssue.message);
       }
 
       const fieldMap = {
@@ -1117,17 +1173,24 @@
         if (!isBlank(record[field]) && String(record[field]).trim() !== "是") issues.push(`${label}不是「是」：${record[field]}`);
       });
 
-      const categoryKey = mapCategory(record.category);
       const hasDiagnosis = Boolean(String(record.diagnosis).trim());
       const match = matchDiagnosis(record.diagnosis, categoryKey);
       if (!categoryKey && !isBlank(record.category)) {
         issues.push(`未知審核表類別：${record.category || "空白"}`);
-      } else if (categoryKey && hasDiagnosis && !match.matched) {
-        issues.push(`診斷名稱未命中「${rules[categoryKey].title}」規範關鍵字`);
+      } else if (categoryKey && hasDiagnosis && match.level === "none") {
+        issues.push(`診斷名稱未對應「${rules[categoryKey].title}」規範條目`);
+      } else if (categoryKey && hasDiagnosis && match.level === "possible") {
+        reviewIssues.push(`診斷可能符合「${rules[categoryKey].title}」規範，需人工確認`);
       }
 
-      const status = issues.length ? ((blankFields.length || !categoryKey || !hasDiagnosis) ? "check" : "bad") : "ok";
-      return { status, issues, match, categoryKey };
+      const allIssues = [...issues, ...reviewIssues];
+      let status = "ok";
+      if (issues.length) {
+        status = (blankFields.length || !categoryKey || !hasDiagnosis) ? "check" : "bad";
+      } else if (reviewIssues.length) {
+        status = "check";
+      }
+      return { status, issues: allIssues, match, categoryKey };
     }
 
     function isBlank(value) {
@@ -1144,14 +1207,83 @@
     }
 
     function matchDiagnosis(diagnosis, categoryKey) {
-      if (!categoryKey || !rules[categoryKey]) return { matched: false, hits: [] };
+      const rule = rules[categoryKey];
+      if (!rule) return { matched: false, level: "none", hits: [] };
       const text = normalizeText(diagnosis);
       const hits = [];
-      rules[categoryKey].keywords.forEach((group, index) => {
-        const hit = group.find(keyword => text.includes(normalizeText(keyword)));
-        if (hit) hits.push({ item: rules[categoryKey].allowed[Math.min(index, rules[categoryKey].allowed.length - 1)], keyword: hit });
+      rule.criteria.forEach(criterion => {
+        if (criterion.requires && !criterion.requires.test(text)) return;
+        const strongHit = firstMatch(text, criterion.strong) || firstMatch(text, criterion.strongSites)
+          || (criterion.test && criterion.test(text) ? "多處骨折描述" : "");
+        if (strongHit) {
+          hits.push({ item: criterion.item, keyword: strongHit, level: "strong" });
+          return;
+        }
+        const possibleHit = firstMatch(text, criterion.possible);
+        if (possibleHit) hits.push({ item: criterion.item, keyword: possibleHit, level: "possible" });
       });
-      return { matched: hits.length > 0, hits };
+      if (!hits.length && rule.defaultItem && text) {
+        hits.push({ item: rule.defaultItem, keyword: "急刀一般適應症", level: "strong" });
+      }
+      const level = hits.some(hit => hit.level === "strong") ? "strong" : hits.length ? "possible" : "none";
+      return { matched: level === "strong", level, hits };
+    }
+
+    function firstMatch(text, pattern) {
+      if (!pattern) return "";
+      const found = text.match(pattern);
+      return found ? found[0] : "";
+    }
+
+    function checkOperationDate(record, categoryKey) {
+      const diff = daysBetween(record.submitDate, record.operationDate);
+      if (diff === null || diff === 0) return null;
+      if (diff < 0) {
+        return { level: "bad", message: `預定手術日早於送單日：${record.operationDate} / ${record.submitDate}` };
+      }
+      const rule = rules[categoryKey];
+      const submitMinutes = clockToMinutes(record.submitTime);
+      if (diff === 1 && rule && submitMinutes !== null && submitMinutes >= rule.windowStartMinutes) {
+        return null;
+      }
+      if (diff === 1 && categoryKey === "病急") {
+        return { level: "check", message: `隔日手術，請確認是否延誤：送單 ${record.submitDate} ${record.submitTime || ""} / 手術 ${record.operationDate}` };
+      }
+      return { level: "bad", message: `預定手術日晚於送單日 ${diff} 天：送單 ${record.submitDate} ${record.submitTime || ""} / 手術 ${record.operationDate}` };
+    }
+
+    function daysBetween(from, to) {
+      const a = Date.parse(`${from}T00:00:00Z`);
+      const b = Date.parse(`${to}T00:00:00Z`);
+      if (Number.isNaN(a) || Number.isNaN(b)) return from === to ? 0 : null;
+      return Math.round((b - a) / 86400000);
+    }
+
+    function normalizeClock(value) {
+      if (value === null || value === undefined || value === "") return "";
+      if (value instanceof Date && !Number.isNaN(value.valueOf())) return `${pad2(value.getHours())}:${pad2(value.getMinutes())}`;
+      if (typeof value === "number") {
+        if (value > 0 && value < 1) {
+          const minutes = Math.round(value * 1440);
+          return `${pad2(Math.floor(minutes / 60) % 24)}:${pad2(minutes % 60)}`;
+        }
+        const whole = Math.floor(value);
+        return `${pad2(Math.floor(whole / 10000))}:${pad2(Math.floor(whole / 100) % 100)}`;
+      }
+      const text = String(value).trim();
+      const colon = text.match(/(\d{1,2})[:：](\d{2})/);
+      if (colon) return `${pad2(colon[1])}:${colon[2]}`;
+      if (/^\d{1,6}$/.test(text)) return normalizeClock(Number(text));
+      return text;
+    }
+
+    function clockToMinutes(clock) {
+      const found = String(clock || "").match(/^(\d{2}):(\d{2})$/);
+      if (!found) return null;
+      const hours = Number(found[1]);
+      const minutes = Number(found[2]);
+      if (hours > 23 || minutes > 59) return null;
+      return hours * 60 + minutes;
     }
 
     function normalizeText(value) {
@@ -1166,10 +1298,6 @@
       const match = text.match(/(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})/);
       if (match) return `${match[1]}-${pad2(match[2])}-${pad2(match[3])}`;
       return text.slice(0, 10);
-    }
-
-    function sameDate(a, b) {
-      return { same: Boolean(a && b && a === b) };
     }
 
     function rebuildCategoryFilter() {
@@ -1218,7 +1346,7 @@
         ? `<ul class="issue-list">${record.audit.issues.map(issue => `<li>${escapeHtml(issue)}</li>`).join("")}</ul>`
         : "無";
       const matches = record.audit.match.hits.length
-        ? record.audit.match.hits.map(hit => `<div>${escapeHtml(hit.item)}<br><small>關鍵字：${escapeHtml(hit.keyword)}</small></div>`).join("")
+        ? record.audit.match.hits.map(hit => `<div>${escapeHtml(hit.item)}${hit.level === "possible" ? ' <span class="status check">需確認</span>' : ""}<br><small>關鍵字：${escapeHtml(hit.keyword)}</small></div>`).join("")
         : `<span class="status check">未命中</span>`;
 
       return `
@@ -1242,6 +1370,7 @@
           <td class="cell-surgery" data-col="surgery">${escapeHtml(record.surgery)}</td>
           <td class="cell-date" data-col="operationDate">${escapeHtml(record.operationDate)}</td>
           <td class="cell-date" data-col="submitDate">${escapeHtml(record.submitDate)}</td>
+          <td class="cell-date" data-col="submitTime">${escapeHtml(record.submitTime)}</td>
           <td class="cell-narrow" data-col="needForm">${escapeHtml(record.needForm)}</td>
           <td class="cell-narrow" data-col="doctorDone">${escapeHtml(record.doctorDone)}</td>
           <td class="cell-narrow" data-col="orDone">${escapeHtml(record.orDone)}</td>
@@ -1697,7 +1826,7 @@
     function exportCsv() {
       const headers = [
         "系統查核狀態", "不符合項目", "規範命中", "審查結果", "審查備註", "主治醫師申訴", "申訴回覆",
-        "審核表類別", "病歷號", "病人姓名", "主刀醫師姓名", "診斷名稱", "手術名稱", "預定手術日", "送單日",
+        "審核表類別", "病歷號", "病人姓名", "主刀醫師姓名", "診斷名稱", "手術名稱", "預定手術日", "送單日", "送單時",
         "是否需要填寫", "醫師是否完成", "刀房是否完成", "麻醉審核結果"
       ];
       const rows = records.map(record => {
@@ -1706,7 +1835,7 @@
         return [
           statusLabel,
           record.audit.issues.join("；"),
-          record.audit.match.hits.map(hit => `${hit.item}(${hit.keyword})`).join("；"),
+          record.audit.match.hits.map(hit => `${hit.item}(${hit.keyword}${hit.level === "possible" ? "，需確認" : ""})`).join("；"),
           state.result || "",
           state.note || "",
           state.appeal || "",
@@ -1719,6 +1848,7 @@
           record.surgery,
           record.operationDate,
           record.submitDate,
+          record.submitTime,
           record.needForm,
           record.doctorDone,
           record.orDone,
