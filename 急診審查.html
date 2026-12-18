@@ -775,7 +775,7 @@
     </div>
     <section class="cloud-panel" aria-label="雲端回顧">
       <div>
-        <label for="cloudPassword">密碼設定 <span class="password-help">要保存資料時，先輸入回顧讀取密碼，再按「上傳審查資料」。後端會收到一筆 JSON 資料。</span></label>
+        <label for="cloudPassword">密碼設定 <span class="password-help">要保存資料時，先輸入回顧讀取密碼，再按「上傳審查資料」。資料會先用這組密碼加密再上傳，忘記密碼就無法解開。</span></label>
         <input id="cloudPassword" type="password" autocomplete="off" placeholder="自訂回顧讀取密碼">
       </div>
       <div class="cloud-actions">
@@ -1352,7 +1352,7 @@
           records,
           reviewState: Object.fromEntries(reviewState.entries())
         };
-        const gatedReview = await createPasswordGatedReview(packageData, password);
+        const gatedReview = await createEncryptedReview(packageData, password);
         const fileName = `${sanitizeFileName(stripExtension(currentWorkbook.name))}_${timestampForFileName()}.review.html`;
         const html = buildReviewHtml(fileName, gatedReview);
         await postReviewToBackend(REVIEW_BACKEND_URL, fileName, gatedReview, html);
@@ -1371,7 +1371,7 @@
         version: 1,
         fileName,
         createdAt: new Date().toISOString(),
-        sourceFile: reviewPackage.payload?.sourceFile || {},
+        sourceFile: reviewPackage.meta?.sourceFile || {},
         counts: summarizeReviewPackage(reviewPackage),
         reviewPackage,
         reviewHtml: html
@@ -1420,8 +1420,10 @@
     }
 
     function summarizeReviewPackage(reviewPackage) {
-      const payload = reviewPackage.payload || {};
-      const packageRecords = payload.records || [];
+      return reviewPackage.meta?.counts || { total: 0, ok: 0, bad: 0, check: 0, reviewState: 0 };
+    }
+
+    function countReviewStatuses(packageRecords = [], reviewState = {}) {
       const counts = packageRecords.reduce((acc, record) => {
         const status = record.audit?.status || "check";
         acc[status] = (acc[status] || 0) + 1;
@@ -1432,7 +1434,7 @@
         ok: counts.ok || 0,
         bad: counts.bad || 0,
         check: counts.check || 0,
-        reviewState: Object.keys(payload.reviewState || {}).length
+        reviewState: Object.keys(reviewState || {}).length
       };
     }
 
@@ -1497,8 +1499,8 @@
 <body>
   <header>
     <h1>急診手術審查回顧檔</h1>
-    <p>來源檔案：${escapeHtml(reviewPackage.payload?.sourceFile?.name || "")}</p>
-    <p>建立時間：${escapeHtml(formatDateTimeForFile(reviewPackage.payload?.uploadedAt))}</p>
+    <p>來源檔案：${escapeHtml(reviewPackage.meta?.sourceFile?.name || "")}</p>
+    <p>建立時間：${escapeHtml(formatDateTimeForFile(reviewPackage.meta?.uploadedAt))}</p>
     <div class="unlock">
       <div>
         <label for="reviewPassword">讀取密碼</label>
@@ -1540,28 +1542,29 @@
     }
 
     async function openPasswordGatedReview(reviewPackage, password) {
-      if (reviewPackage.version !== 2 || reviewPackage.access !== "password-gated") {
-        throw new Error("此紀錄不是新版密碼讀取格式。");
+      if (reviewPackage.version !== 3 || reviewPackage.access !== "encrypted") {
+        throw new Error("此紀錄不是加密格式。");
       }
-      const salt = base64ToBytes(reviewPackage.auth && reviewPackage.auth.salt || "");
-      const expected = reviewPackage.auth && reviewPackage.auth.hash || "";
-      const actual = await hashCloudPassword(password, salt);
-      if (!constantTimeEqual(actual, expected)) {
+      const info = reviewPackage.crypto || {};
+      const key = await deriveReviewKey(password, base64ToBytes(info.salt || ""), info.iterations || 250000);
+      let plaintext;
+      try {
+        plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv: base64ToBytes(info.iv || "") }, key, base64ToBytes(reviewPackage.ciphertext || ""));
+      } catch (error) {
         throw new Error("讀取密碼不正確。");
       }
-      return reviewPackage.payload;
+      return JSON.parse(new TextDecoder().decode(plaintext));
     }
 
-    async function hashCloudPassword(password, salt) {
+    async function deriveReviewKey(password, salt, iterations) {
       const baseKey = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]);
-      const key = await crypto.subtle.deriveKey(
-        { name: "PBKDF2", salt, iterations: 250000, hash: "SHA-256" },
+      return crypto.subtle.deriveKey(
+        { name: "PBKDF2", salt, iterations, hash: "SHA-256" },
         baseKey,
-        { name: "HMAC", hash: "SHA-256", length: 256 },
-        true,
-        ["sign"]
+        { name: "AES-GCM", length: 256 },
+        false,
+        ["decrypt"]
       );
-      return arrayBufferToBase64(await crypto.subtle.exportKey("raw", key));
     }
 
     function renderDetail(packageData) {
@@ -1617,13 +1620,6 @@
 
     function cell(label, value) {
       return '<td data-label="' + escapeAttr(label) + '">' + escapeHtml(value) + '</td>';
-    }
-
-    function constantTimeEqual(a, b) {
-      if (a.length !== b.length) return false;
-      let diff = 0;
-      for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-      return diff === 0;
     }
 
     function arrayBufferToBase64(buffer) {
@@ -1756,34 +1752,41 @@
       return String(value).padStart(2, "0");
     }
 
-    async function createPasswordGatedReview(data, password) {
+    async function createEncryptedReview(data, password) {
       const salt = crypto.getRandomValues(new Uint8Array(16));
-      const hash = await hashCloudPassword(password, salt);
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const iterations = 250000;
+      const key = await deriveReviewKey(password, salt, iterations);
+      const plaintext = new TextEncoder().encode(JSON.stringify(data));
+      const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plaintext);
       return {
-        version: 2,
-        access: "password-gated",
-        warning: "Payload is not encrypted. Password is verified by hash before this app displays the review.",
-        auth: {
-          kdf: "PBKDF2-SHA256",
-          iterations: 250000,
-          salt: arrayBufferToBase64(salt),
-          hash
+        version: 3,
+        access: "encrypted",
+        meta: {
+          uploadedAt: data.uploadedAt,
+          sourceFile: { name: data.sourceFile?.name || "", size: data.sourceFile?.size || 0 },
+          counts: countReviewStatuses(data.records, data.reviewState)
         },
-        payload: data
+        crypto: {
+          kdf: "PBKDF2-SHA256",
+          iterations,
+          salt: arrayBufferToBase64(salt),
+          cipher: "AES-GCM",
+          iv: arrayBufferToBase64(iv)
+        },
+        ciphertext: arrayBufferToBase64(ciphertext)
       };
     }
 
-    async function hashCloudPassword(password, salt) {
+    async function deriveReviewKey(password, salt, iterations) {
       const baseKey = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]);
-      const key = await crypto.subtle.deriveKey(
-        { name: "PBKDF2", salt, iterations: 250000, hash: "SHA-256" },
+      return crypto.subtle.deriveKey(
+        { name: "PBKDF2", salt, iterations, hash: "SHA-256" },
         baseKey,
-        { name: "HMAC", hash: "SHA-256", length: 256 },
-        true,
-        ["sign"]
+        { name: "AES-GCM", length: 256 },
+        false,
+        ["encrypt", "decrypt"]
       );
-      const raw = await crypto.subtle.exportKey("raw", key);
-      return arrayBufferToBase64(raw);
     }
 
     function timestampForPath() {
