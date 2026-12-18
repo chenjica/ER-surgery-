@@ -976,10 +976,12 @@
           appeal: "",
           reply: ""
         }]));
+        const restored = restoreReviewDraft();
         rebuildCategoryFilter();
         exportBtn.disabled = records.length === 0;
         uploadCloudBtn.disabled = records.length === 0;
         render();
+        if (restored) setCloudStatus(`已恢復這個檔案上次暫存的 ${restored} 筆審查內容（暫存只在這台電腦的瀏覽器）。`);
       } catch (error) {
         alert(`Excel 載入失敗：${error.message}`);
       }
@@ -1325,7 +1327,71 @@
       if (!id || !field) return;
       const state = reviewState.get(id) || {};
       state[field] = event.target.value;
+      state.edited = true;
       reviewState.set(id, state);
+      scheduleDraftSave();
+    }
+
+    const DRAFT_KEY_PREFIX = "erReviewDraft:";
+    const DRAFT_MAX_AGE_DAYS = 60;
+    let draftTimer = null;
+
+    function draftKey() {
+      if (!currentWorkbook) return "";
+      return `${DRAFT_KEY_PREFIX}${currentWorkbook.name}|${currentWorkbook.size}`;
+    }
+
+    function scheduleDraftSave() {
+      clearTimeout(draftTimer);
+      draftTimer = setTimeout(saveReviewDraft, 400);
+    }
+
+    function saveReviewDraft() {
+      const key = draftKey();
+      if (!key) return;
+      const edited = {};
+      records.forEach(record => {
+        const state = reviewState.get(record.id);
+        if (state && (state.note || state.appeal || state.reply || state.edited)) edited[record.id] = state;
+      });
+      try {
+        localStorage.setItem(key, JSON.stringify({ savedAt: new Date().toISOString(), count: records.length, state: edited }));
+      } catch (error) {
+        setCloudStatus(`自動暫存失敗：${error.message}`, "bad");
+      }
+    }
+
+    function restoreReviewDraft() {
+      pruneOldDrafts();
+      const key = draftKey();
+      if (!key) return 0;
+      try {
+        const draft = JSON.parse(localStorage.getItem(key) || "null");
+        if (!draft || draft.count !== records.length || !draft.state) return 0;
+        let restored = 0;
+        Object.entries(draft.state).forEach(([id, state]) => {
+          if (!reviewState.has(id)) return;
+          reviewState.set(id, { ...reviewState.get(id), ...state });
+          restored += 1;
+        });
+        return restored;
+      } catch {
+        return 0;
+      }
+    }
+
+    function pruneOldDrafts() {
+      const cutoff = Date.now() - DRAFT_MAX_AGE_DAYS * 86400000;
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const key = localStorage.key(i);
+        if (!key || !key.startsWith(DRAFT_KEY_PREFIX)) continue;
+        try {
+          const draft = JSON.parse(localStorage.getItem(key) || "null");
+          if (!draft || Date.parse(draft.savedAt) < cutoff) localStorage.removeItem(key);
+        } catch {
+          localStorage.removeItem(key);
+        }
+      }
     }
 
     async function uploadCloudReview() {
