@@ -179,6 +179,36 @@
       gap: 8px;
     }
 
+    .metric-jump {
+      font: inherit;
+      color: inherit;
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .metric-jump:hover,
+    .metric-jump:focus-visible {
+      border-color: var(--accent);
+      outline: none;
+    }
+
+    .metric-jump.ok strong { color: var(--ok); }
+    .metric-jump.bad strong { color: var(--danger); }
+    .metric-jump.check strong { color: var(--warn); }
+
+    tr.group-row td {
+      position: sticky;
+      left: 0;
+      font-weight: 800;
+      font-size: 14px;
+      padding: 8px 10px;
+      border-top: 2px solid var(--line);
+    }
+
+    tr.group-row.ok td { background: var(--ok-bg); color: var(--ok); }
+    tr.group-row.bad td { background: var(--danger-bg); color: var(--danger); }
+    tr.group-row.check td { background: var(--warn-bg); color: var(--warn); }
+
     .metric span {
       display: block;
       color: var(--muted);
@@ -800,9 +830,9 @@
   <main>
     <section class="summary" aria-label="審查摘要">
       <div class="metric"><span>載入筆數</span><strong id="totalCount">0</strong></div>
-      <div class="metric"><span>符合</span><strong id="okCount">0</strong></div>
-      <div class="metric"><span>不符合</span><strong id="badCount">0</strong></div>
-      <div class="metric"><span>待確認</span><strong id="checkCount">0</strong></div>
+      <button type="button" class="metric metric-jump ok" data-jump="ok" title="跳到符合"><span>符合</span><strong id="okCount">0</strong></button>
+      <button type="button" class="metric metric-jump bad" data-jump="bad" title="跳到不符合"><span>不符合</span><strong id="badCount">0</strong></button>
+      <button type="button" class="metric metric-jump check" data-jump="check" title="跳到待確認"><span>待確認</span><strong id="checkCount">0</strong></button>
       <div class="metric"><span>目前顯示</span><strong id="visibleCount">0</strong></div>
     </section>
 
@@ -973,6 +1003,8 @@
       }
     };
 
+    const STATUS_ORDER = ["check", "bad", "ok"];
+    const STATUS_LABELS = { check: "待確認", bad: "不符合", ok: "符合" };
     let records = [];
     let reviewState = new Map();
     let currentWorkbook = null;
@@ -995,6 +1027,7 @@
     statusFilter.addEventListener("change", render);
     searchInput.addEventListener("input", render);
     exportBtn.addEventListener("click", exportCsv);
+    document.querySelectorAll("[data-jump]").forEach(button => button.addEventListener("click", () => jumpToStatus(button.dataset.jump)));
     uploadCloudBtn.addEventListener("click", uploadCloudReview);
 
     renderRules();
@@ -1329,8 +1362,32 @@
       updateSummary(filtered);
       emptyState.hidden = records.length > 0;
       tableWrap.hidden = records.length === 0;
-      tbody.innerHTML = filtered.map(renderRow).join("");
+      tbody.innerHTML = STATUS_ORDER.map(key => {
+        const group = filtered.filter(record => record.audit.status === key);
+        if (!group.length) return "";
+        return `<tr class="group-row ${key}" id="group-${key}"><td colspan="100">${STATUS_LABELS[key]}（${group.length} 筆）</td></tr>` +
+          group.map(renderRow).join("");
+      }).join("");
       attachEditableHandlers();
+    }
+
+    function jumpToStatus(key) {
+      let row = document.getElementById(`group-${key}`);
+      if (!row && (statusFilter.value || categoryFilter.value || searchInput.value)) {
+        statusFilter.value = "";
+        categoryFilter.value = "";
+        searchInput.value = "";
+        render();
+        row = document.getElementById(`group-${key}`);
+      }
+      if (!row) {
+        setCloudStatus(`目前沒有「${STATUS_LABELS[key]}」的資料。`);
+        return;
+      }
+      const pageScroll = getComputedStyle(tableWrap).overflowY === "visible";
+      const offset = pageScroll ? document.querySelector("header").offsetHeight : tableWrap.querySelector("thead").offsetHeight;
+      row.style.scrollMarginTop = `${offset + 8}px`;
+      row.scrollIntoView({ behavior: "smooth", block: "start" });
     }
 
     function updateSummary(filtered) {
@@ -1896,7 +1953,8 @@
         "審核表類別", "病歷號", "病人姓名", "主刀醫師姓名", "診斷名稱", "手術名稱", "預定手術日", "送單日", "送單時",
         "是否需要填寫", "醫師是否完成", "刀房是否完成", "麻醉審核結果"
       ];
-      const rows = records.map(record => {
+      const sortedRecords = STATUS_ORDER.flatMap(key => records.filter(record => record.audit.status === key));
+      const rows = sortedRecords.map(record => {
         const state = reviewState.get(record.id) || {};
         const statusLabel = record.audit.status === "ok" ? "符合" : record.audit.status === "bad" ? "不符合" : "待確認";
         return [

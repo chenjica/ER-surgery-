@@ -273,6 +273,12 @@
       white-space: nowrap;
     }
 
+    .metric-jump { font: inherit; color: inherit; text-align: left; cursor: pointer; }
+    .metric-jump:hover, .metric-jump:focus-visible { border-color: var(--accent); outline: none; }
+    tr.group-row td { font-weight: 800; padding: 8px 10px; border-top: 2px solid var(--line); }
+    tr.group-row.ok td { background: var(--ok-bg); color: var(--ok); }
+    tr.group-row.bad td { background: var(--danger-bg); color: var(--danger); }
+    tr.group-row.check td { background: var(--warn-bg); color: var(--warn); }
     tr.bad td { background: var(--danger-bg); }
     tr.check td { background: var(--warn-bg); }
 
@@ -693,9 +699,9 @@
       detail.innerHTML = `
         <div class="summary">
           <div class="metric"><span>載入筆數</span><strong>${records.length}</strong></div>
-          <div class="metric"><span>符合</span><strong>${counts.ok || 0}</strong></div>
-          <div class="metric"><span>不符合</span><strong>${counts.bad || 0}</strong></div>
-          <div class="metric"><span>待確認</span><strong>${counts.check || 0}</strong></div>
+          <button type="button" class="metric metric-jump" data-jump="ok"><span>符合</span><strong>${counts.ok || 0}</strong></button>
+          <button type="button" class="metric metric-jump" data-jump="bad"><span>不符合</span><strong>${counts.bad || 0}</strong></button>
+          <button type="button" class="metric metric-jump" data-jump="check"><span>待確認</span><strong>${counts.check || 0}</strong></button>
           <div class="metric"><span>審查紀錄</span><strong>${Object.keys(state).length}</strong></div>
         </div>
         <div class="meta">
@@ -722,11 +728,23 @@
               </tr>
             </thead>
             <tbody>
-              ${records.map(record => renderReviewRow(record, state[record.id] || {})).join("")}
+              ${["check", "bad", "ok"].map(key => {
+                const group = records.filter(record => (record.audit?.status || "check") === key);
+                if (!group.length) return "";
+                const label = { check: "待確認", bad: "不符合", ok: "符合" }[key];
+                return `<tr class="group-row ${key}" id="review-group-${key}"><td colspan="100">${label}（${group.length} 筆）</td></tr>` +
+                  group.map(record => renderReviewRow(record, state[record.id] || {})).join("");
+              }).join("")}
             </tbody>
           </table>
         </div>
       `;
+      detail.querySelectorAll("[data-jump]").forEach(button => button.addEventListener("click", () => {
+        const row = document.getElementById(`review-group-${button.dataset.jump}`);
+        if (!row) return;
+        row.style.scrollMarginTop = "48px";
+        row.scrollIntoView({ behavior: "smooth", block: "start" });
+      }));
     }
 
     function renderReviewRow(record, state) {
