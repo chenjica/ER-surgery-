@@ -752,8 +752,11 @@
     }
 
     async function openPasswordGatedReview(reviewPackage, password) {
+      if (reviewPackage.version === 3 && reviewPackage.access === "encrypted") {
+        return decryptReviewPackage(reviewPackage, password);
+      }
       if (reviewPackage.version !== 2 || reviewPackage.access !== "password-gated") {
-        throw new Error("此紀錄不是新版密碼讀取格式，請重新上傳。");
+        throw new Error("此紀錄不是可讀取的格式，請重新上傳。");
       }
       const salt = base64ToBytes(reviewPackage.auth?.salt || "");
       const expected = reviewPackage.auth?.hash || "";
@@ -762,6 +765,25 @@
         throw new Error("讀取密碼不正確。");
       }
       return reviewPackage.payload;
+    }
+
+    async function decryptReviewPackage(reviewPackage, password) {
+      const info = reviewPackage.crypto || {};
+      const baseKey = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]);
+      const key = await crypto.subtle.deriveKey(
+        { name: "PBKDF2", salt: base64ToBytes(info.salt || ""), iterations: info.iterations || 250000, hash: "SHA-256" },
+        baseKey,
+        { name: "AES-GCM", length: 256 },
+        false,
+        ["decrypt"]
+      );
+      let plaintext;
+      try {
+        plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv: base64ToBytes(info.iv || "") }, key, base64ToBytes(reviewPackage.ciphertext || ""));
+      } catch (error) {
+        throw new Error("讀取密碼不正確。");
+      }
+      return JSON.parse(new TextDecoder().decode(plaintext));
     }
 
     async function hashCloudPassword(password, salt) {

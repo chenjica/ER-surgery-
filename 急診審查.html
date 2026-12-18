@@ -230,6 +230,17 @@
       letter-spacing: 0;
     }
 
+    .confirm-hint {
+      color: var(--warn);
+      font-weight: 600;
+    }
+
+    .rule-source {
+      margin: 0 0 6px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
     .rule-block ul {
       margin: 0;
       padding-left: 18px;
@@ -692,6 +703,7 @@
       td[data-col="surgery"]::before { content: "手術名稱"; }
       td[data-col="operationDate"]::before { content: "預定手術日"; }
       td[data-col="submitDate"]::before { content: "送單日"; }
+      td[data-col="submitTime"]::before { content: "送單時"; }
       td[data-col="needForm"]::before { content: "是否需要填寫"; }
       td[data-col="doctorDone"]::before { content: "醫師是否完成"; }
       td[data-col="orDone"]::before { content: "刀房是否完成"; }
@@ -775,7 +787,7 @@
     </div>
     <section class="cloud-panel" aria-label="雲端回顧">
       <div>
-        <label for="cloudPassword">密碼設定 <span class="password-help">要保存資料時，先輸入回顧讀取密碼，再按「上傳審查資料」。後端會收到一筆 JSON 資料。</span></label>
+        <label for="cloudPassword">密碼設定 <span class="password-help">要保存資料時，先輸入回顧讀取密碼，再按「上傳審查資料」。資料會先用這組密碼加密再上傳，忘記密碼就無法解開。</span></label>
         <input id="cloudPassword" type="password" autocomplete="off" placeholder="自訂回顧讀取密碼">
       </div>
       <div class="cloud-actions">
@@ -819,6 +831,7 @@
             <th data-col="surgery">手術名稱</th>
             <th data-col="operationDate">預定手術日</th>
             <th data-col="submitDate">送單日</th>
+            <th data-col="submitTime">送單時</th>
             <th data-col="needForm">是否需要填寫</th>
             <th data-col="doctorDone">醫師是否完成</th>
             <th data-col="orDone">刀房是否完成</th>
@@ -834,91 +847,131 @@
     const REQUIRED_YES_FIELDS = ["是否需要填寫", "醫師是否完成", "刀房是否完成", "麻醉審核結果"];
     const REQUIRED_HEADERS = ["審核表類別", "病歷號", "病人姓名", "主刀醫師姓名", "診斷名稱", "手術名稱", "預定手術日", "送單日"];
     const REVIEW_BACKEND_URL = "https://script.google.com/macros/s/AKfycbwfXu-HTANtMIYm8fvJtSO296wG58u4XLdJ2CgzwXbocDLU-bDJyhaZ3QaXoiauXws6Dg/exec";
+    // 依《手術房間使用及排程管理程序書》04 版（2025-06-09）附件「奇美醫院急診刀分級參考」與 6.4.5、6.4.6.2。
+    // strong：診斷文字明確對應規範條目；possible：可能符合，需人工確認（狀態列為待確認）。
+    const FRACTURE_RE = /fractur|fracutre|\bfx|\bfr\b|骨折/g;
+    const FRACTURE_TEST = /fractur|fracutre|\bfx|\bfr\b|骨折/;
+    const LIFE_THREATENING = [
+      {
+        item: "急救中的病人",
+        strong: /\b(cpcr|cpr|arrest|resuscitation|ecmo)\b|急救/
+      },
+      {
+        item: "大出血呈現休克現象危及生命",
+        strong: /shock|休克|大出血|massive (bleeding|hemorrhage|hemothorax|transfusion)/,
+        possible: /bleeding|hemorrhag|hemothorax|hemoperitoneum|出血|aortic dissection|dissection|arter\w* (injury|rupture)|\b(aneurysm|avm|davf)\b|\b(sca|pica|aica|mca|aca|pca|acom|pcom|ica|va|ba) rupture|(aneurysm|avm|aaa|artery|arterial)[^.;]{0,30}ruptur|ruptur[^.;]{0,30}(aneurysm|avm|aaa|ectopic|spleen|liver)|ectopic pregnancy|(spleen|splenic|liver|hepatic|kidney|renal)[^.;]{0,15}(laceration|injury|rupture)/,
+        confirm: "請確認是否已出現休克或生命徵象不穩（大出血呈現休克現象）"
+      },
+      {
+        item: "呼吸道阻塞或破裂且呈現呼吸困難",
+        strong: /airway[^.;]{0,30}(obstruct|ruptur|compromis)|(trachea|tracheal|bronch\w*)[^.;]{0,20}(obstruct|ruptur|tear|injury)|呼吸道/,
+        possible: /dyspnea|respiratory distress|stridor|airway/,
+        confirm: "請確認是否為呼吸道阻塞或破裂，且已呈現呼吸困難"
+      },
+      {
+        item: "冠狀動脈血管疾病需立即開心手術",
+        strong: /coronary|冠狀動脈|\b(cabg|stemi|nstemi|cad|tvd|acs)\b|left main/
+      },
+      {
+        item: "危及孕婦或胎兒生命需立即剖腹產",
+        strong: /fetal distress|胎兒窘迫|abruption|abruptio|cord prolapse|uterine rupture/,
+        possible: /pre-?eclampsia|eclampsia|in labor|breech|prolong\w* labor|cesarean|\bc\/s\b|剖腹產|胎兒|孕婦/,
+        confirm: "請確認是否危及孕婦或胎兒生命（如胎兒窘迫、胎盤早期剝離），需立即剖腹產"
+      },
+      {
+        item: "顱內血塊且造成病情急遽惡化",
+        strong: /\b(sdh|asdh|edh|ich|ivh|sah|ssah)\b|intracranial (hemorrhage|hematoma)|顱內/,
+        possible: /\bcsdh\b|hydrocephalus|\bhcp\b|\biicp\b|midline shift|hematoma|血塊/,
+        confirm: "請確認是否為顱內血塊，且病情急遽惡化（意識或瞳孔變化）"
+      }
+    ];
     const rules = {
       "777": {
         title: "777 手術",
-        source: "頁次 42/43",
-        allowed: [
-          "急救中的病人",
-          "大出血呈現休克現象危及生命",
-          "呼吸道阻塞或破裂且呈現呼吸困難",
-          "冠狀動脈血管疾病需立即開心手術",
-          "危及孕婦或胎兒生命需立即剖腹產",
-          "顱內血塊且造成病情急遽惡化"
-        ],
-        keywords: [
-          ["急救", "CPR", "arrest", "resuscitation"],
-          ["大出血", "出血", "休克", "shock", "bleeding", "hemorrhage", "hemorrhagic", "rupture", "laceration"],
-          ["呼吸道", "airway", "obstruction", "rupture", "dyspnea", "respiratory distress"],
-          ["冠狀動脈", "coronary", "cabg", "open heart", "心臟"],
-          ["胎兒", "孕婦", "fetal distress", "cesarean", "c/s", "剖腹產"],
-          ["顱內", "SDH", "ICH", "IVH", "SAH", "EDH", "hydrocephalus", "brain", "intracranial", "hematoma"]
-        ]
+        source: "附件 急診刀分級參考 一",
+        criteria: LIFE_THREATENING
       },
       "插刀": {
         title: "插刀手術",
-        source: "頁次 42/43",
-        allowed: [
-          "急救中的病人",
-          "大出血呈現休克現象危及生命",
-          "呼吸道阻塞或破裂且呈現呼吸困難",
-          "冠狀動脈血管疾病需立即開心手術",
-          "危及孕婦或胎兒生命需立即剖腹產",
-          "顱內血塊且造成病情急遽惡化"
-        ],
-        inherits: "777"
+        source: "附件 急診刀分級參考 二；6.4.6.2",
+        criteria: [
+          ...LIFE_THREATENING,
+          {
+            item: "死體腎臟移植（6.4.6.2）",
+            strong: /(cadaver\w*|deceased|brain[- ]?dead)[^.;]{0,30}(kidney|renal)|(kidney|renal) transplant[^.;]{0,30}(cadaver|deceased)|屍腎/,
+            possible: /(kidney|renal) transplant|腎臟移植/,
+            confirm: "請確認是否為死體腎臟移植（活體移植比照常規手術，6.4.6.2）"
+          },
+          {
+            item: "眼角膜移植或捐贈（6.4.6.2）",
+            strong: /keratoplasty|cornea\w*[^.;]{0,15}(transplant|graft|donat)|角膜/
+          }
+        ]
       },
       "緊急刀": {
         title: "緊急刀手術",
-        source: "頁次 42/43、43/43",
-        allowed: [
-          "急救中的病人",
-          "大出血呈現休克現象危及生命",
-          "呼吸道阻塞或破裂且呈現呼吸困難",
-          "冠狀動脈血管疾病需立即開心手術",
-          "危及孕婦或胎兒生命需立即剖腹產",
-          "顱內血塊且造成病情急遽惡化",
-          "Garden type I and II femoral neck fracture",
-          "Garden type I to IV femoral neck fracture in young patient(<60 y/o)",
-          "Multiple fracture",
-          "Intra-articular fracture",
-          "DM foot with sepsis",
-          "急性闌尾炎",
-          "各種器官炎症尚未造成敗血或休克現象"
-        ],
-        keywords: [
-          ["急救", "CPR", "arrest", "resuscitation"],
-          ["大出血", "出血", "休克", "shock", "bleeding", "hemorrhage", "hemorrhagic", "rupture", "laceration"],
-          ["呼吸道", "airway", "obstruction", "rupture", "dyspnea", "respiratory distress"],
-          ["冠狀動脈", "coronary", "cabg", "open heart", "心臟"],
-          ["胎兒", "孕婦", "fetal distress", "cesarean", "c/s", "剖腹產"],
-          ["顱內", "SDH", "ICH", "IVH", "SAH", "EDH", "hydrocephalus", "brain", "intracranial", "hematoma"],
-          ["femoral neck", "Garden", "股骨頸"],
-          ["fracture", "fx", "骨折", "multiple fracture", "intra-articular"],
-          ["DM foot", "diabetic foot", "sepsis", "敗血"],
-          ["appendicitis", "闌尾炎"],
-          ["cholecystitis", "膽囊炎", "inflammation", "abscess", "infection", "peritonitis", "炎", "膿瘍"]
+        source: "附件 急診刀分級參考 三；6.4.6.2",
+        criteria: [
+          ...LIFE_THREATENING,
+          {
+            item: "Garden type I to IV femoral neck fracture",
+            strong: /femoral neck|股骨頸|garden|basocervical|subcapital/
+          },
+          {
+            item: "Multiple fracture",
+            strong: /multiple fractur|多處骨折|bilateral[^.;]{0,30}fractur/,
+            test: text => (text.match(FRACTURE_RE) || []).length >= 2
+          },
+          {
+            item: "Intra-articular fracture",
+            strong: /intra-?\s?articular|關節內/,
+            requires: FRACTURE_TEST,
+            strongSites: /plat[e]?a?u|plateu|patell|olec\w*anon|olecronon|oleranon|radial head|malleol|pilon|plafond|barton|intercondyl|acetabul|calcane|talus|lisfranc|tibial spine|monteggia/
+          },
+          {
+            item: "Intra-articular fracture",
+            possible: /distal (radius|radial|raidus)|distal humer|condyl|metacarpal head|phalan\w* base|based/,
+            confirm: "請確認影像是否為關節內骨折（intra-articular）",
+            requires: FRACTURE_TEST
+          },
+          {
+            item: "開放性骨折（非緊急刀條目）",
+            possible: /open fractur|gustilo/,
+            confirm: "開放性骨折不在緊急刀條目內，請確認是否改列急刀「緊急清創手術」或符合其他條目"
+          },
+          {
+            item: "DM foot with sepsis",
+            strong: /(dm|diabetic) foot[^.;]{0,40}(sepsis|septic)|(sepsis|septic)[^.;]{0,40}(dm|diabetic) foot/,
+            possible: /(dm|diabetic) foot|gangren|sepsis|septic|敗血/,
+            confirm: "請確認 DM foot 是否已合併敗血症（DM foot with sepsis）"
+          },
+          {
+            item: "急性闌尾炎（Appendectomy 得送緊急刀，6.4.6.2）",
+            strong: /appendicitis|appendectomy|闌尾/
+          },
+          {
+            item: "剖腹產（得送緊急刀，6.4.6.2）",
+            strong: /cesarean|\bc\/s\b|\bpre-?cs\b|剖腹產|in labor|breech|labor/
+          },
+          {
+            item: "各種器官炎症尚未造成敗血或休克現象",
+            strong: /\b(?!osteoarthritis\b)[a-z]+itis\b|炎|abscess|膿瘍|empyema/,
+            possible: /perforat|穿孔|incarcerat|strangulat|ischemic bowel|volvulus/,
+            confirm: "請確認是否為器官炎症（如腹膜炎），且尚未造成敗血或休克"
+          }
         ]
       },
       "病急": {
         title: "急刀手術",
-        source: "頁次 43/43",
-        allowed: [
-          "生命徵象穩定但仍需急診手術者",
-          "移除 IABP",
-          "關閉傷口",
-          "緊急清創手術"
-        ],
-        keywords: [
-          ["急診", "urgent", "emergency", "acute"],
-          ["IABP", "intra-aortic balloon"],
-          ["wound closure", "close wound", "closure", "關閉傷口"],
-          ["debridement", "清創", "wound", "laceration", "abscess", "infection", "fracture", "appendicitis", "cholecystitis"]
+        source: "附件 急診刀分級參考 四；6.4.5.2 病房急刀等級同急診急刀",
+        defaultItem: "生命徵象穩定但仍需急診手術者",
+        criteria: [
+          { item: "移除 IABP", strong: /\biabp\b|intra-aortic balloon/ },
+          { item: "關閉傷口", strong: /wound closure|close wound|closure|關閉傷口/ },
+          { item: "緊急清創手術", strong: /debridement|清創/ }
         ]
       }
     };
-
-    rules["插刀"].keywords = rules["777"].keywords;
 
     let records = [];
     let reviewState = new Map();
@@ -950,12 +1003,16 @@
 
     function renderRules() {
       const grid = document.getElementById("rulesGrid");
-      grid.innerHTML = Object.entries(rules).map(([key, rule]) => `
+      grid.innerHTML = Object.entries(rules).map(([key, rule]) => {
+        const items = [rule.defaultItem, ...rule.criteria.map(criterion => criterion.item)].filter(Boolean);
+        return `
         <section class="rule-block">
           <h2>${escapeHtml(key)}：${escapeHtml(rule.title)}</h2>
-          <ul>${rule.allowed.map(item => `<li>${escapeHtml(item)}</li>`).join("")}</ul>
+          <p class="rule-source">${escapeHtml(rule.source)}</p>
+          <ul>${[...new Set(items)].map(item => `<li>${escapeHtml(item)}</li>`).join("")}</ul>
         </section>
-      `).join("");
+      `;
+      }).join("");
     }
 
     async function handleFile(event) {
@@ -976,10 +1033,12 @@
           appeal: "",
           reply: ""
         }]));
+        const restored = restoreReviewDraft();
         rebuildCategoryFilter();
         exportBtn.disabled = records.length === 0;
         uploadCloudBtn.disabled = records.length === 0;
         render();
+        if (restored) setCloudStatus(`已恢復這個檔案上次暫存的 ${restored} 筆審查內容（暫存只在這台電腦的瀏覽器）。`);
       } catch (error) {
         alert(`Excel 載入失敗：${error.message}`);
       }
@@ -1071,6 +1130,7 @@
         surgery: row["手術名稱"] || "",
         operationDate: normalizeDate(row["預定手術日"]),
         submitDate: normalizeDate(row["送單日"]),
+        submitTime: normalizeClock(row["送單時"] ?? row["送單時間"]),
         needForm: row["是否需要填寫"] || "",
         doctorDone: row["醫師是否完成"] || "",
         orDone: row["刀房是否完成"] || "",
@@ -1099,12 +1159,15 @@
         if (isBlank(record[field])) blankFields.push(label);
       });
       if (blankFields.length) {
-        issues.push(`欄位空白需人工確認：${blankFields.join("、")}`);
+        issues.push(`待確認：請補齊空白欄位（${blankFields.join("、")}）`);
       }
 
+      const categoryKey = mapCategory(record.category);
+      const reviewIssues = [];
       if (!isBlank(record.operationDate) && !isBlank(record.submitDate)) {
-        const dateStatus = sameDate(record.operationDate, record.submitDate);
-        if (!dateStatus.same) issues.push(`預定手術日與送單日不同：${record.operationDate} / ${record.submitDate}`);
+        const dateIssue = checkOperationDate(record, categoryKey);
+        if (dateIssue?.level === "bad") issues.push(dateIssue.message);
+        if (dateIssue?.level === "check") reviewIssues.push(dateIssue.message);
       }
 
       const fieldMap = {
@@ -1117,17 +1180,24 @@
         if (!isBlank(record[field]) && String(record[field]).trim() !== "是") issues.push(`${label}不是「是」：${record[field]}`);
       });
 
-      const categoryKey = mapCategory(record.category);
       const hasDiagnosis = Boolean(String(record.diagnosis).trim());
       const match = matchDiagnosis(record.diagnosis, categoryKey);
       if (!categoryKey && !isBlank(record.category)) {
-        issues.push(`未知審核表類別：${record.category || "空白"}`);
-      } else if (categoryKey && hasDiagnosis && !match.matched) {
-        issues.push(`診斷名稱未命中「${rules[categoryKey].title}」規範關鍵字`);
+        issues.push(`待確認：審核表類別無法辨識（${record.category}），請確認屬於 777、插刀、緊急刀或病急`);
+      } else if (categoryKey && hasDiagnosis && match.level === "none") {
+        issues.push(`診斷名稱未對應「${rules[categoryKey].title}」規範條目`);
+      } else if (categoryKey && hasDiagnosis && match.level === "possible") {
+        match.hits.forEach(hit => reviewIssues.push(`待確認：${hit.confirm}（可能對應「${hit.item}」，關鍵字 ${hit.keyword}）`));
       }
 
-      const status = issues.length ? ((blankFields.length || !categoryKey || !hasDiagnosis) ? "check" : "bad") : "ok";
-      return { status, issues, match, categoryKey };
+      const allIssues = [...issues, ...reviewIssues];
+      let status = "ok";
+      if (issues.length) {
+        status = (blankFields.length || !categoryKey || !hasDiagnosis) ? "check" : "bad";
+      } else if (reviewIssues.length) {
+        status = "check";
+      }
+      return { status, issues: allIssues, match, categoryKey };
     }
 
     function isBlank(value) {
@@ -1144,14 +1214,83 @@
     }
 
     function matchDiagnosis(diagnosis, categoryKey) {
-      if (!categoryKey || !rules[categoryKey]) return { matched: false, hits: [] };
+      const rule = rules[categoryKey];
+      if (!rule) return { matched: false, level: "none", hits: [] };
       const text = normalizeText(diagnosis);
       const hits = [];
-      rules[categoryKey].keywords.forEach((group, index) => {
-        const hit = group.find(keyword => text.includes(normalizeText(keyword)));
-        if (hit) hits.push({ item: rules[categoryKey].allowed[Math.min(index, rules[categoryKey].allowed.length - 1)], keyword: hit });
+      rule.criteria.forEach(criterion => {
+        if (criterion.requires && !criterion.requires.test(text)) return;
+        const strongHit = firstMatch(text, criterion.strong) || firstMatch(text, criterion.strongSites)
+          || (criterion.test && criterion.test(text) ? "多處骨折描述" : "");
+        if (strongHit) {
+          hits.push({ item: criterion.item, keyword: strongHit, level: "strong" });
+          return;
+        }
+        const possibleHit = firstMatch(text, criterion.possible);
+        if (possibleHit) hits.push({ item: criterion.item, keyword: possibleHit, level: "possible", confirm: criterion.confirm || `請確認是否符合「${criterion.item}」` });
       });
-      return { matched: hits.length > 0, hits };
+      if (!hits.length && rule.defaultItem && text) {
+        hits.push({ item: rule.defaultItem, keyword: "急刀一般適應症", level: "strong" });
+      }
+      const level = hits.some(hit => hit.level === "strong") ? "strong" : hits.length ? "possible" : "none";
+      return { matched: level === "strong", level, hits };
+    }
+
+    function firstMatch(text, pattern) {
+      if (!pattern) return "";
+      const found = text.match(pattern);
+      return found ? found[0] : "";
+    }
+
+    function checkOperationDate(record, categoryKey) {
+      const diff = daysBetween(record.submitDate, record.operationDate);
+      if (diff === null || diff === 0) return null;
+      if (diff < 0) {
+        return { level: "bad", message: `預定手術日早於送單日：${record.operationDate} / ${record.submitDate}` };
+      }
+      // 6.4.5.3：23:00 以後之急診送單可在 6 小時內指定手術時間，隔日手術視為合理。
+      const submitMinutes = clockToMinutes(record.submitTime);
+      if (diff === 1 && submitMinutes !== null && submitMinutes >= 23 * 60) {
+        return null;
+      }
+      if (diff === 1 && categoryKey === "病急") {
+        return { level: "check", message: `待確認：病急隔日手術，請確認延後原因（白天及小夜送單不得指定時間，6.4.5.3）：送單 ${record.submitDate} ${record.submitTime || ""} / 手術 ${record.operationDate}` };
+      }
+      return { level: "bad", message: `預定手術日晚於送單日 ${diff} 天：送單 ${record.submitDate} ${record.submitTime || ""} / 手術 ${record.operationDate}` };
+    }
+
+    function daysBetween(from, to) {
+      const a = Date.parse(`${from}T00:00:00Z`);
+      const b = Date.parse(`${to}T00:00:00Z`);
+      if (Number.isNaN(a) || Number.isNaN(b)) return from === to ? 0 : null;
+      return Math.round((b - a) / 86400000);
+    }
+
+    function normalizeClock(value) {
+      if (value === null || value === undefined || value === "") return "";
+      if (value instanceof Date && !Number.isNaN(value.valueOf())) return `${pad2(value.getHours())}:${pad2(value.getMinutes())}`;
+      if (typeof value === "number") {
+        if (value > 0 && value < 1) {
+          const minutes = Math.round(value * 1440);
+          return `${pad2(Math.floor(minutes / 60) % 24)}:${pad2(minutes % 60)}`;
+        }
+        const whole = Math.floor(value);
+        return `${pad2(Math.floor(whole / 10000))}:${pad2(Math.floor(whole / 100) % 100)}`;
+      }
+      const text = String(value).trim();
+      const colon = text.match(/(\d{1,2})[:：](\d{2})/);
+      if (colon) return `${pad2(colon[1])}:${colon[2]}`;
+      if (/^\d{1,6}$/.test(text)) return normalizeClock(Number(text));
+      return text;
+    }
+
+    function clockToMinutes(clock) {
+      const found = String(clock || "").match(/^(\d{2}):(\d{2})$/);
+      if (!found) return null;
+      const hours = Number(found[1]);
+      const minutes = Number(found[2]);
+      if (hours > 23 || minutes > 59) return null;
+      return hours * 60 + minutes;
     }
 
     function normalizeText(value) {
@@ -1166,10 +1305,6 @@
       const match = text.match(/(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})/);
       if (match) return `${match[1]}-${pad2(match[2])}-${pad2(match[3])}`;
       return text.slice(0, 10);
-    }
-
-    function sameDate(a, b) {
-      return { same: Boolean(a && b && a === b) };
     }
 
     function rebuildCategoryFilter() {
@@ -1218,7 +1353,7 @@
         ? `<ul class="issue-list">${record.audit.issues.map(issue => `<li>${escapeHtml(issue)}</li>`).join("")}</ul>`
         : "無";
       const matches = record.audit.match.hits.length
-        ? record.audit.match.hits.map(hit => `<div>${escapeHtml(hit.item)}<br><small>關鍵字：${escapeHtml(hit.keyword)}</small></div>`).join("")
+        ? record.audit.match.hits.map(hit => `<div>${escapeHtml(hit.item)}${hit.level === "possible" ? ' <span class="status check">需確認</span>' : ""}<br><small>關鍵字：${escapeHtml(hit.keyword)}</small>${hit.confirm ? `<br><small class="confirm-hint">${escapeHtml(hit.confirm)}</small>` : ""}</div>`).join("")
         : `<span class="status check">未命中</span>`;
 
       return `
@@ -1242,6 +1377,7 @@
           <td class="cell-surgery" data-col="surgery">${escapeHtml(record.surgery)}</td>
           <td class="cell-date" data-col="operationDate">${escapeHtml(record.operationDate)}</td>
           <td class="cell-date" data-col="submitDate">${escapeHtml(record.submitDate)}</td>
+          <td class="cell-date" data-col="submitTime">${escapeHtml(record.submitTime)}</td>
           <td class="cell-narrow" data-col="needForm">${escapeHtml(record.needForm)}</td>
           <td class="cell-narrow" data-col="doctorDone">${escapeHtml(record.doctorDone)}</td>
           <td class="cell-narrow" data-col="orDone">${escapeHtml(record.orDone)}</td>
@@ -1325,7 +1461,71 @@
       if (!id || !field) return;
       const state = reviewState.get(id) || {};
       state[field] = event.target.value;
+      state.edited = true;
       reviewState.set(id, state);
+      scheduleDraftSave();
+    }
+
+    const DRAFT_KEY_PREFIX = "erReviewDraft:";
+    const DRAFT_MAX_AGE_DAYS = 60;
+    let draftTimer = null;
+
+    function draftKey() {
+      if (!currentWorkbook) return "";
+      return `${DRAFT_KEY_PREFIX}${currentWorkbook.name}|${currentWorkbook.size}`;
+    }
+
+    function scheduleDraftSave() {
+      clearTimeout(draftTimer);
+      draftTimer = setTimeout(saveReviewDraft, 400);
+    }
+
+    function saveReviewDraft() {
+      const key = draftKey();
+      if (!key) return;
+      const edited = {};
+      records.forEach(record => {
+        const state = reviewState.get(record.id);
+        if (state && (state.note || state.appeal || state.reply || state.edited)) edited[record.id] = state;
+      });
+      try {
+        localStorage.setItem(key, JSON.stringify({ savedAt: new Date().toISOString(), count: records.length, state: edited }));
+      } catch (error) {
+        setCloudStatus(`自動暫存失敗：${error.message}`, "bad");
+      }
+    }
+
+    function restoreReviewDraft() {
+      pruneOldDrafts();
+      const key = draftKey();
+      if (!key) return 0;
+      try {
+        const draft = JSON.parse(localStorage.getItem(key) || "null");
+        if (!draft || draft.count !== records.length || !draft.state) return 0;
+        let restored = 0;
+        Object.entries(draft.state).forEach(([id, state]) => {
+          if (!reviewState.has(id)) return;
+          reviewState.set(id, { ...reviewState.get(id), ...state });
+          restored += 1;
+        });
+        return restored;
+      } catch {
+        return 0;
+      }
+    }
+
+    function pruneOldDrafts() {
+      const cutoff = Date.now() - DRAFT_MAX_AGE_DAYS * 86400000;
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const key = localStorage.key(i);
+        if (!key || !key.startsWith(DRAFT_KEY_PREFIX)) continue;
+        try {
+          const draft = JSON.parse(localStorage.getItem(key) || "null");
+          if (!draft || Date.parse(draft.savedAt) < cutoff) localStorage.removeItem(key);
+        } catch {
+          localStorage.removeItem(key);
+        }
+      }
     }
 
     async function uploadCloudReview() {
@@ -1352,7 +1552,7 @@
           records,
           reviewState: Object.fromEntries(reviewState.entries())
         };
-        const gatedReview = await createPasswordGatedReview(packageData, password);
+        const gatedReview = await createEncryptedReview(packageData, password);
         const fileName = `${sanitizeFileName(stripExtension(currentWorkbook.name))}_${timestampForFileName()}.review.html`;
         const html = buildReviewHtml(fileName, gatedReview);
         await postReviewToBackend(REVIEW_BACKEND_URL, fileName, gatedReview, html);
@@ -1371,7 +1571,7 @@
         version: 1,
         fileName,
         createdAt: new Date().toISOString(),
-        sourceFile: reviewPackage.payload?.sourceFile || {},
+        sourceFile: reviewPackage.meta?.sourceFile || {},
         counts: summarizeReviewPackage(reviewPackage),
         reviewPackage,
         reviewHtml: html
@@ -1420,8 +1620,10 @@
     }
 
     function summarizeReviewPackage(reviewPackage) {
-      const payload = reviewPackage.payload || {};
-      const packageRecords = payload.records || [];
+      return reviewPackage.meta?.counts || { total: 0, ok: 0, bad: 0, check: 0, reviewState: 0 };
+    }
+
+    function countReviewStatuses(packageRecords = [], reviewState = {}) {
       const counts = packageRecords.reduce((acc, record) => {
         const status = record.audit?.status || "check";
         acc[status] = (acc[status] || 0) + 1;
@@ -1432,7 +1634,7 @@
         ok: counts.ok || 0,
         bad: counts.bad || 0,
         check: counts.check || 0,
-        reviewState: Object.keys(payload.reviewState || {}).length
+        reviewState: Object.keys(reviewState || {}).length
       };
     }
 
@@ -1497,8 +1699,8 @@
 <body>
   <header>
     <h1>急診手術審查回顧檔</h1>
-    <p>來源檔案：${escapeHtml(reviewPackage.payload?.sourceFile?.name || "")}</p>
-    <p>建立時間：${escapeHtml(formatDateTimeForFile(reviewPackage.payload?.uploadedAt))}</p>
+    <p>來源檔案：${escapeHtml(reviewPackage.meta?.sourceFile?.name || "")}</p>
+    <p>建立時間：${escapeHtml(formatDateTimeForFile(reviewPackage.meta?.uploadedAt))}</p>
     <div class="unlock">
       <div>
         <label for="reviewPassword">讀取密碼</label>
@@ -1540,28 +1742,29 @@
     }
 
     async function openPasswordGatedReview(reviewPackage, password) {
-      if (reviewPackage.version !== 2 || reviewPackage.access !== "password-gated") {
-        throw new Error("此紀錄不是新版密碼讀取格式。");
+      if (reviewPackage.version !== 3 || reviewPackage.access !== "encrypted") {
+        throw new Error("此紀錄不是加密格式。");
       }
-      const salt = base64ToBytes(reviewPackage.auth && reviewPackage.auth.salt || "");
-      const expected = reviewPackage.auth && reviewPackage.auth.hash || "";
-      const actual = await hashCloudPassword(password, salt);
-      if (!constantTimeEqual(actual, expected)) {
+      const info = reviewPackage.crypto || {};
+      const key = await deriveReviewKey(password, base64ToBytes(info.salt || ""), info.iterations || 250000);
+      let plaintext;
+      try {
+        plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv: base64ToBytes(info.iv || "") }, key, base64ToBytes(reviewPackage.ciphertext || ""));
+      } catch (error) {
         throw new Error("讀取密碼不正確。");
       }
-      return reviewPackage.payload;
+      return JSON.parse(new TextDecoder().decode(plaintext));
     }
 
-    async function hashCloudPassword(password, salt) {
+    async function deriveReviewKey(password, salt, iterations) {
       const baseKey = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]);
-      const key = await crypto.subtle.deriveKey(
-        { name: "PBKDF2", salt, iterations: 250000, hash: "SHA-256" },
+      return crypto.subtle.deriveKey(
+        { name: "PBKDF2", salt, iterations, hash: "SHA-256" },
         baseKey,
-        { name: "HMAC", hash: "SHA-256", length: 256 },
-        true,
-        ["sign"]
+        { name: "AES-GCM", length: 256 },
+        false,
+        ["decrypt"]
       );
-      return arrayBufferToBase64(await crypto.subtle.exportKey("raw", key));
     }
 
     function renderDetail(packageData) {
@@ -1617,13 +1820,6 @@
 
     function cell(label, value) {
       return '<td data-label="' + escapeAttr(label) + '">' + escapeHtml(value) + '</td>';
-    }
-
-    function constantTimeEqual(a, b) {
-      if (a.length !== b.length) return false;
-      let diff = 0;
-      for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-      return diff === 0;
     }
 
     function arrayBufferToBase64(buffer) {
@@ -1697,7 +1893,7 @@
     function exportCsv() {
       const headers = [
         "系統查核狀態", "不符合項目", "規範命中", "審查結果", "審查備註", "主治醫師申訴", "申訴回覆",
-        "審核表類別", "病歷號", "病人姓名", "主刀醫師姓名", "診斷名稱", "手術名稱", "預定手術日", "送單日",
+        "審核表類別", "病歷號", "病人姓名", "主刀醫師姓名", "診斷名稱", "手術名稱", "預定手術日", "送單日", "送單時",
         "是否需要填寫", "醫師是否完成", "刀房是否完成", "麻醉審核結果"
       ];
       const rows = records.map(record => {
@@ -1706,7 +1902,7 @@
         return [
           statusLabel,
           record.audit.issues.join("；"),
-          record.audit.match.hits.map(hit => `${hit.item}(${hit.keyword})`).join("；"),
+          record.audit.match.hits.map(hit => `${hit.item}(${hit.keyword}${hit.level === "possible" ? "，需確認" : ""})`).join("；"),
           state.result || "",
           state.note || "",
           state.appeal || "",
@@ -1719,6 +1915,7 @@
           record.surgery,
           record.operationDate,
           record.submitDate,
+          record.submitTime,
           record.needForm,
           record.doctorDone,
           record.orDone,
@@ -1756,34 +1953,41 @@
       return String(value).padStart(2, "0");
     }
 
-    async function createPasswordGatedReview(data, password) {
+    async function createEncryptedReview(data, password) {
       const salt = crypto.getRandomValues(new Uint8Array(16));
-      const hash = await hashCloudPassword(password, salt);
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const iterations = 250000;
+      const key = await deriveReviewKey(password, salt, iterations);
+      const plaintext = new TextEncoder().encode(JSON.stringify(data));
+      const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plaintext);
       return {
-        version: 2,
-        access: "password-gated",
-        warning: "Payload is not encrypted. Password is verified by hash before this app displays the review.",
-        auth: {
-          kdf: "PBKDF2-SHA256",
-          iterations: 250000,
-          salt: arrayBufferToBase64(salt),
-          hash
+        version: 3,
+        access: "encrypted",
+        meta: {
+          uploadedAt: data.uploadedAt,
+          sourceFile: { name: data.sourceFile?.name || "", size: data.sourceFile?.size || 0 },
+          counts: countReviewStatuses(data.records, data.reviewState)
         },
-        payload: data
+        crypto: {
+          kdf: "PBKDF2-SHA256",
+          iterations,
+          salt: arrayBufferToBase64(salt),
+          cipher: "AES-GCM",
+          iv: arrayBufferToBase64(iv)
+        },
+        ciphertext: arrayBufferToBase64(ciphertext)
       };
     }
 
-    async function hashCloudPassword(password, salt) {
+    async function deriveReviewKey(password, salt, iterations) {
       const baseKey = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]);
-      const key = await crypto.subtle.deriveKey(
-        { name: "PBKDF2", salt, iterations: 250000, hash: "SHA-256" },
+      return crypto.subtle.deriveKey(
+        { name: "PBKDF2", salt, iterations, hash: "SHA-256" },
         baseKey,
-        { name: "HMAC", hash: "SHA-256", length: 256 },
-        true,
-        ["sign"]
+        { name: "AES-GCM", length: 256 },
+        false,
+        ["encrypt", "decrypt"]
       );
-      const raw = await crypto.subtle.exportKey("raw", key);
-      return arrayBufferToBase64(raw);
     }
 
     function timestampForPath() {
