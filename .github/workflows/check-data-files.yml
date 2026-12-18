@@ -1,0 +1,17 @@
+name: Block patient data files
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check for Excel / CSV / review files
+        run: bash .github/scripts/check-no-data-files.sh
