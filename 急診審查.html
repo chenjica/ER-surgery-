@@ -890,13 +890,13 @@
         item: "大出血呈現休克現象危及生命",
         strong: /shock|休克|大出血|massive (bleeding|hemorrhage|hemothorax|transfusion)/,
         possible: /bleeding|hemorrhag|hemothorax|hemoperitoneum|出血|aortic dissection|dissection|arter\w* (injury|rupture)|\b(aneurysm|avm|davf)\b|\b(sca|pica|aica|mca|aca|pca|acom|pcom|ica|va|ba) rupture|(aneurysm|avm|aaa|artery|arterial)[^.;]{0,30}ruptur|ruptur[^.;]{0,30}(aneurysm|avm|aaa|ectopic|spleen|liver)|ectopic pregnancy|(spleen|splenic|liver|hepatic|kidney|renal)[^.;]{0,15}(laceration|injury|rupture)/,
-        confirm: "請確認是否已出現休克或生命徵象不穩（大出血呈現休克現象）"
+        confirm: "是否已休克或生命徵象不穩"
       },
       {
         item: "呼吸道阻塞或破裂且呈現呼吸困難",
         strong: /airway[^.;]{0,30}(obstruct|ruptur|compromis)|(trachea|tracheal|bronch\w*)[^.;]{0,20}(obstruct|ruptur|tear|injury)|呼吸道/,
         possible: /dyspnea|respiratory distress|stridor|airway/,
-        confirm: "請確認是否為呼吸道阻塞或破裂，且已呈現呼吸困難"
+        confirm: "是否呼吸道阻塞或破裂且呼吸困難"
       },
       {
         item: "冠狀動脈血管疾病需立即開心手術",
@@ -906,13 +906,13 @@
         item: "危及孕婦或胎兒生命需立即剖腹產",
         strong: /fetal distress|胎兒窘迫|abruption|abruptio|cord prolapse|uterine rupture/,
         possible: /pre-?eclampsia|eclampsia|in labor|breech|prolong\w* labor|cesarean|\bc\/s\b|剖腹產|胎兒|孕婦/,
-        confirm: "請確認是否危及孕婦或胎兒生命（如胎兒窘迫、胎盤早期剝離），需立即剖腹產"
+        confirm: "是否危及孕婦或胎兒生命需立即剖腹產"
       },
       {
         item: "顱內血塊且造成病情急遽惡化",
         strong: /\b(sdh|asdh|edh|ich|ivh|sah|ssah)\b|intracranial (hemorrhage|hematoma)|顱內/,
         possible: /\bcsdh\b|hydrocephalus|\bhcp\b|\biicp\b|midline shift|hematoma|血塊/,
-        confirm: "請確認是否為顱內血塊，且病情急遽惡化（意識或瞳孔變化）"
+        confirm: "是否顱內血塊且病情急遽惡化"
       }
     ];
     const rules = {
@@ -930,7 +930,7 @@
             item: "死體腎臟移植（6.4.6.2）",
             strong: /(cadaver\w*|deceased|brain[- ]?dead)[^.;]{0,30}(kidney|renal)|(kidney|renal) transplant[^.;]{0,30}(cadaver|deceased)|屍腎/,
             possible: /(kidney|renal) transplant|腎臟移植/,
-            confirm: "請確認是否為死體腎臟移植（活體移植比照常規手術，6.4.6.2）"
+            confirm: "是否為死體腎臟移植"
           },
           {
             item: "眼角膜移植或捐贈（6.4.6.2）",
@@ -961,19 +961,19 @@
           {
             item: "Intra-articular fracture",
             possible: /distal (radius|radial|raidus)|distal humer|condyl|metacarpal head|phalan\w* base|based/,
-            confirm: "請確認影像是否為關節內骨折（intra-articular）",
+            confirm: "影像是否為關節內骨折",
             requires: FRACTURE_TEST
           },
           {
             item: "開放性骨折（非緊急刀條目）",
             possible: /open fractur|gustilo/,
-            confirm: "開放性骨折不在緊急刀條目內，請確認是否改列急刀「緊急清創手術」或符合其他條目"
+            confirm: "開放性骨折是否應改列急刀（緊急清創）"
           },
           {
             item: "DM foot with sepsis",
             strong: /(dm|diabetic) foot[^.;]{0,40}(sepsis|septic)|(sepsis|septic)[^.;]{0,40}(dm|diabetic) foot/,
             possible: /(dm|diabetic) foot|gangren|sepsis|septic|敗血/,
-            confirm: "請確認 DM foot 是否已合併敗血症（DM foot with sepsis）"
+            confirm: "DM foot 是否合併敗血症"
           },
           {
             item: "急性闌尾炎（Appendectomy 得送緊急刀，6.4.6.2）",
@@ -987,7 +987,7 @@
             item: "各種器官炎症尚未造成敗血或休克現象",
             strong: /\b(?!osteoarthritis\b)[a-z]+itis\b|炎|abscess|膿瘍|empyema/,
             possible: /perforat|穿孔|incarcerat|strangulat|ischemic bowel|volvulus/,
-            confirm: "請確認是否為器官炎症（如腹膜炎），且尚未造成敗血或休克"
+            confirm: "是否為器官炎症且未敗血或休克"
           }
         ]
       },
@@ -1192,7 +1192,7 @@
         if (isBlank(record[field])) blankFields.push(label);
       });
       if (blankFields.length) {
-        issues.push(`待確認：請補齊空白欄位（${blankFields.join("、")}）`);
+        issues.push(`待確認：空白欄位 ${blankFields.join("、")}`);
       }
 
       const categoryKey = mapCategory(record.category);
@@ -1210,17 +1210,17 @@
         anesthesiaDone: "麻醉審核結果"
       };
       Object.entries(fieldMap).forEach(([field, label]) => {
-        if (!isBlank(record[field]) && String(record[field]).trim() !== "是") issues.push(`${label}不是「是」：${record[field]}`);
+        if (!isBlank(record[field]) && String(record[field]).trim() !== "是") issues.push(`審查單${label}：${record[field]}`);
       });
 
       const hasDiagnosis = Boolean(String(record.diagnosis).trim());
       const match = matchDiagnosis(record.diagnosis, categoryKey);
       if (!categoryKey && !isBlank(record.category)) {
-        issues.push(`待確認：審核表類別無法辨識（${record.category}），請確認屬於 777、插刀、緊急刀或病急`);
+        issues.push(`待確認：審核表類別「${record.category}」無法辨識`);
       } else if (categoryKey && hasDiagnosis && match.level === "none") {
-        issues.push(`診斷名稱未對應「${rules[categoryKey].title}」規範條目`);
+        issues.push(`診斷不符「${rules[categoryKey].title}」適應症`);
       } else if (categoryKey && hasDiagnosis && match.level === "possible") {
-        match.hits.forEach(hit => reviewIssues.push(`待確認：${hit.confirm}（可能對應「${hit.item}」，關鍵字 ${hit.keyword}）`));
+        match.hits.forEach(hit => reviewIssues.push(`待確認：${hit.confirm}`));
       }
 
       const allIssues = [...issues, ...reviewIssues];
@@ -1260,7 +1260,7 @@
           return;
         }
         const possibleHit = firstMatch(text, criterion.possible);
-        if (possibleHit) hits.push({ item: criterion.item, keyword: possibleHit, level: "possible", confirm: criterion.confirm || `請確認是否符合「${criterion.item}」` });
+        if (possibleHit) hits.push({ item: criterion.item, keyword: possibleHit, level: "possible", confirm: criterion.confirm || `是否符合「${criterion.item}」` });
       });
       if (!hits.length && rule.defaultItem && text) {
         hits.push({ item: rule.defaultItem, keyword: "急刀一般適應症", level: "strong" });
@@ -1279,7 +1279,7 @@
       const diff = daysBetween(record.submitDate, record.operationDate);
       if (diff === null || diff === 0) return null;
       if (diff < 0) {
-        return { level: "bad", message: `預定手術日早於送單日：${record.operationDate} / ${record.submitDate}` };
+        return { level: "bad", message: `手術日早於送單日：手術 ${record.operationDate}，送單 ${record.submitDate}` };
       }
       // 6.4.5.3：23:00 以後之急診送單可在 6 小時內指定手術時間，隔日手術視為合理。
       const submitMinutes = clockToMinutes(record.submitTime);
@@ -1287,9 +1287,9 @@
         return null;
       }
       if (diff === 1 && categoryKey === "病急") {
-        return { level: "check", message: `待確認：病急隔日手術，請確認延後原因（白天及小夜送單不得指定時間，6.4.5.3）：送單 ${record.submitDate} ${record.submitTime || ""} / 手術 ${record.operationDate}` };
+        return { level: "check", message: `待確認：隔日手術原因（送單 ${record.submitDate} ${record.submitTime || ""}，手術 ${record.operationDate}）` };
       }
-      return { level: "bad", message: `預定手術日晚於送單日 ${diff} 天：送單 ${record.submitDate} ${record.submitTime || ""} / 手術 ${record.operationDate}` };
+      return { level: "bad", message: `送單後 ${diff} 天才手術：送單 ${record.submitDate} ${record.submitTime || ""}，手術 ${record.operationDate}` };
     }
 
     function daysBetween(from, to) {
