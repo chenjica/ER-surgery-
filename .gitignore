@@ -1,1 +1,9 @@
 .chrome-firebase-profile/
+
+# 病人資料：審查 Excel、匯出 CSV、回顧檔一律不進 repo
+*.xlsx
+*.xlsm
+*.xls
+*.csv
+*.review.html
+*.review.json
